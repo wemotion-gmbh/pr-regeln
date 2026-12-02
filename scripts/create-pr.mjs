@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Script of the skill pr-anlegen. create|update|ready: writes the head block, sets labels, checks the PR and only
-// then creates or changes it. Exit 0: done, 1: the check is red (nothing changed), 2: usage or access problem.
+// then creates or changes it. create makes drafts only; a PR leaves the draft state only with a report of pr-pruefen
+// without critical findings at its head (lib/ready.mjs). Exit 0: done, 1: the check is red (nothing changed),
+// 2: usage or access problem.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,19 +10,24 @@ import { join, resolve } from 'node:path';
 import {
   FIXED_BRANCHES, MIGRATION_LABEL_MISSING, MIGRATION_LABEL_OK, checkBranchName, checkPr, deletesData, splitUnifiedDiff, typeLabelFor,
 } from '../lib/pr-rules.mjs';
-import { addGithubLabel, bitbucketAuth, bitbucketPr, bitbucketPrUrl, bitbucketSend, exec, fetchPr, parseRemote } from '../lib/forges.mjs';
+import { addGithubLabel, bitbucketAuth, bitbucketPrUrl, bitbucketSend, bitbucketUpdatePr, exec, fetchComments, fetchPr, parseRemote } from '../lib/forges.mjs';
 import { FROM_TEXT, buildBody, carriedStops } from '../lib/body.mjs';
 import { formatFindings } from '../lib/format.mjs';
+import { readyBlockers, setReady } from '../lib/ready.mjs';
 
 const USAGE = `Aufruf:
-  create-pr.mjs create --repo-dir <pfad> --base <branch> --title <titel> --body-file <datei> (--ready|--draft)
+  create-pr.mjs create --repo-dir <pfad> --base <branch> --title <titel> --body-file <datei> [--draft]
       [--head <branch>] [--rename-to <art>/<thema>] [--needs <repo>#<nr>]... [--stop "<grund>"]...
       [--paired-with <repo> <url>]... [--after "<schritt>"]... [--dry-run]
   create-pr.mjs update --repo-dir <pfad> --number <nr> --body-file <datei> [--title <titel>] [--ready|--draft]
       [--needs ...] [--stop ...] [--remove-stop "<grund>"]... [--paired-with ...] [--after ...] [--dry-run]
   create-pr.mjs ready --repo-dir <pfad> --number <nr> [--dry-run]
+create legt jeden PR als Entwurf an. Fertig (ready, update --ready) nur mit Bericht von pr-pruefen „Kritisch offen: 0“
+am aktuellen Head, ohne Merge-Stopp-Zeile und mit Regelprüfung ohne Fehler; sonst Exit 1, nichts geändert.
 Optionen mit Wert gehen auch als --name=wert, ein leerer Wert als --name=.`;
 
+const DRAFT_ONLY = 'create legt jeden PR als Entwurf an, --ready gibt es dort nicht. Fertig setzt pr-pruefen mit „pr-regeln ready <PR-URL>“, '
+  + 'sobald sein Bericht „Kritisch offen: 0“ am aktuellen Head zeigt.';
 const BITBUCKET_MIGRATION_STOP = 'Marcs Ja fehlt (Migration löscht Daten)';
 const CLOUD_BRANCH = /^(claude\/|ccr-)/;
 // A branch name, never a ref expression: HEAD, refs/..., a refspec (":", "+") or a revision ("~", "^", "@{") would
@@ -55,10 +62,8 @@ function parseArgs(argv) {
   const required = { create: ['base', 'title', 'body-file'], update: ['number', 'body-file'], ready: ['number'] }[command];
   if (!required) throw new UsageError(`Unbekannter Befehl: ${command ?? '(keiner)'}`);
   for (const r of required) if (!o[r]) throw new UsageError(`--${r} fehlt.`);
-  const both = o.flags.has('--ready') && o.flags.has('--draft');
-  if (both || (command === 'create' && !o.flags.has('--ready') && !o.flags.has('--draft'))) {
-    throw new UsageError('Genau eins von --ready (fertig) oder --draft (Entwurf) angeben.');
-  }
+  if (command === 'create' && o.flags.has('--ready')) throw new UsageError(DRAFT_ONLY);
+  if (o.flags.has('--ready') && o.flags.has('--draft')) throw new UsageError('Nur eins von --ready (fertig) oder --draft (Entwurf) angeben.');
   return o;
 }
 
@@ -106,7 +111,8 @@ function summary(result) {
   return parts.join('\n\n');
 }
 
-function dryRun(plan, result) {
+// gate: why the PR may not leave the draft state (readyBlockers), without the errors summary(result) names already.
+function dryRun(plan, result, gate = []) {
   console.log([
     `Plattform: ${plan.forge} ${plan.owner}/${plan.repo}${plan.number ? ` #${plan.number}` : ''}`,
     `Kopf: ${plan.head} -> ${plan.base}${plan.draft ? ' (Entwurf)' : ''}`,
@@ -118,10 +124,11 @@ function dryRun(plan, result) {
     plan.body.trimEnd(),
     '--- Ende ---',
     summary(result) || 'Keine Funde.',
+    ...(gate.length ? ['', `Fertig nicht möglich, der PR bliebe Entwurf:\n${formatFindings(gate)}`] : []),
     '',
     'Nichts angelegt oder geändert (--dry-run).',
   ].join('\n'));
-  return blocking(result).length ? 1 : 0;
+  return blocking(result).length || gate.length ? 1 : 0;
 }
 
 function headLines(o, forge, deleting) {
@@ -152,7 +159,7 @@ async function create(o) {
   const deleting = files ? deletesData(files).deleting : false;
   const body = buildBody({ text: readText(o['body-file']), ...headLines(o, forge, deleting) });
   const labels = forge === 'github' ? [typeLabelFor(prHead), deleting ? MIGRATION_LABEL_MISSING : null].filter(Boolean) : [];
-  const draft = o.flags.has('--draft');
+  const draft = true;
   const result = checkPr({ forge, repo, head: prHead, base: o.base, title: o.title, body, draft, labels, author: null,
     createdAt: new Date().toISOString(), files: files ?? undefined });
 
@@ -171,8 +178,7 @@ async function create(o) {
     const tmp = mkdtempSync(join(tmpdir(), 'create-pr-'));
     try {
       writeFileSync(join(tmp, 'body.md'), body);
-      const args = ['pr', 'create', '--repo', `${owner}/${repo}`, '--base', o.base, '--head', prHead, '--title', o.title, '--body-file', join(tmp, 'body.md')];
-      if (draft) args.push('--draft');
+      const args = ['pr', 'create', '--repo', `${owner}/${repo}`, '--base', o.base, '--head', prHead, '--title', o.title, '--body-file', join(tmp, 'body.md'), '--draft'];
       url = (await exec('gh', args)).trim().split('\n').pop();
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -198,15 +204,6 @@ async function create(o) {
   return 0;
 }
 
-// Bitbucket replaces fields it is sent; reviewers are sent back unchanged so they stay.
-async function bitbucketUpdate(ref, fields) {
-  const auth = await bitbucketAuth();
-  const current = await bitbucketPr(ref.owner, ref.repo, ref.number, auth);
-  await bitbucketSend('PUT', bitbucketPrUrl(ref.owner, ref.repo, ref.number), auth, {
-    title: current.title, description: current.description ?? current.summary?.raw ?? '', reviewers: (current.reviewers ?? []).map((r) => ({ uuid: r.uuid })), ...fields,
-  });
-}
-
 async function update(o) {
   const dir = resolve(o['repo-dir'] ?? '.');
   const { forge, owner, repo } = repoOf(dir);
@@ -227,13 +224,21 @@ async function update(o) {
     : [];
   const labels = [...pr.labels, ...add];
   const result = checkPr({ ...pr, title, body, draft, labels });
+  // Leaving the draft state takes the same report as ready; the errors of the check are already in summary(result).
+  const gate = pr.draft && !draft
+    ? readyBlockers({ ...pr, title, body, labels, draft }, await fetchComments(ref), result).filter((f) => !blocking(result).includes(f))
+    : [];
 
   if (o.flags.has('--dry-run')) {
     if (fromText.length) console.log(`${fromText.join('\n')}\n`);
-    return dryRun({ ...pr, draft, title, labels, files: pr.files, deleting, body }, result);
+    return dryRun({ ...pr, draft, title, labels, files: pr.files, deleting, body }, result, gate);
   }
   if (blocking(result).length) {
     console.error(summary(result));
+    return 1;
+  }
+  if (gate.length) {
+    console.error(`Nicht auf fertig gestellt, nichts geändert:\n${formatFindings(gate)}\n\nOhne --ready ändert update nur den Text.`);
     return 1;
   }
 
@@ -242,7 +247,7 @@ async function update(o) {
     if (draft !== pr.draft) await exec('gh', ['pr', 'ready', String(ref.number), '--repo', `${owner}/${repo}`, ...(draft ? ['--undo'] : [])]);
     for (const l of add) await addGithubLabel(ref, l);
   } else {
-    await bitbucketUpdate(ref, { title, description: body, draft });
+    await bitbucketUpdatePr(ref, { title, description: body, draft });
   }
   const s = [...fromText, summary(result)].filter(Boolean).join('\n\n');
   console.log(s ? `${s}\n\n${pr.url}` : pr.url);
@@ -250,23 +255,10 @@ async function update(o) {
 }
 
 async function ready(o) {
-  const dir = resolve(o['repo-dir'] ?? '.');
-  const { forge, owner, repo } = repoOf(dir);
-  const ref = { forge, owner, repo, number: Number(o.number) };
-  const pr = await fetchPr(ref);
-  const result = checkPr({ ...pr, draft: false });
-  if (o.flags.has('--dry-run')) return dryRun({ ...pr, draft: false, deleting: Boolean(result.migration?.deleting) }, result);
-  if (blocking(result).length) {
-    console.error(summary(result));
-    return 1;
-  }
-  if (pr.draft) {
-    if (forge === 'github') await exec('gh', ['pr', 'ready', String(ref.number), '--repo', `${owner}/${repo}`]);
-    else await bitbucketUpdate(ref, { draft: false });
-  }
-  const s = summary(result);
-  console.log(s ? `${s}\n\n${pr.url}` : pr.url);
-  return 0;
+  const { forge, owner, repo } = repoOf(resolve(o['repo-dir'] ?? '.'));
+  const r = await setReady({ forge, owner, repo, number: Number(o.number) }, { dryRun: o.flags.has('--dry-run') });
+  (r.code === 0 ? console.log : console.error)(r.text);
+  return r.code;
 }
 
 async function main(argv) {
