@@ -198,7 +198,7 @@ test('before T1 nothing is denied, from T1 on new PRs in wemotion repositories a
   const bad = 'gh pr create --head feat/x --base main --title t --body "Merge-Stopp: keiner"';
   assert.equal(run(bad, OURS).deny, false);
   assert.equal(run(bad, { ...OURS, cutoffs: past }).deny, true);
-  assert.equal(run(`gh pr create --head feat/x --base main --title t --body "${SECTION}"`, { ...OURS, cutoffs: past }).deny, false);
+  assert.equal(run(`gh pr create --draft --head feat/x --base main --title t --body "${SECTION}"`, { ...OURS, cutoffs: past }).deny, false);
   assert.equal(run('gh pr create -R wemotion-gmbh/r --head feat/x --base main --title t --body "Merge-Stopp: keiner"', { cutoffs: past }).deny, true);
   assert.equal(run('curl -X POST https://api.bitbucket.org/2.0/repositories/wemotion-bucket/r/pullrequests -d @x.json', { cutoffs: past }).deny, true);
   assert.equal(run('gh api -X POST repos/wemotion-gmbh/r/pulls --input pr.json', { cutoffs: past }).deny, true);
@@ -288,6 +288,98 @@ test('changing an existing PR through the API is a hint, never a deny', () => {
   const patch = run('gh api repos/wemotion-gmbh/r/pulls/3 -X PATCH --input t.json', { cutoffs: past });
   assert.deepEqual(codes(patch), ['P1']);
   assert.equal(patch.deny, false);
+});
+
+// drafts: from T1 on a new PR in a wemotion repository is always a draft, and only "pr-regeln ready" ends the draft
+
+const OURS_PAST = { ...OURS, cutoffs: past };
+const DRAFT_OK = `gh pr create --draft --head feat/x --base main --title t --body "${SECTION}"`;
+
+test('gh pr create and gh pr new without --draft are denied, whatever else they say', () => {
+  for (const c of [`gh pr create --head feat/x --base main --title t --body "${SECTION}"`, `gh pr new --head feat/x --base main --title t --body "${SECTION}"`,
+    'gh pr create --fill', 'gh pr create --web', 'gh pr create --head feat/x --title t --body-file $f', `gh pr create --draft=false --head feat/x --base main --title t --body "${SECTION}"`]) {
+    const r = run(c, OURS_PAST);
+    assert.ok(codes(r).includes('D1'), c);
+    assert.equal(r.deny, true, c);
+  }
+  assert.match(hookMessage(run('gh pr create --fill', OURS_PAST)), /pr-regeln ready/);
+});
+
+test('gh pr create --draft passes as before', () => {
+  assert.deepEqual(run(DRAFT_OK, OURS_PAST).findings, []);
+  assert.deepEqual(run(`gh pr create -d --head feat/x --base main --title t --body "${SECTION}"`, OURS_PAST).findings, []);
+});
+
+test('gh pr ready is denied in wemotion repositories, gh pr ready --undo passes', () => {
+  for (const [c, over] of [['gh pr ready 12', OURS_PAST], ['gh pr ready', OURS_PAST], ['gh pr ready 12 --repo wemotion-gmbh/r', { cutoffs: past }],
+    ['gh pr ready https://github.com/wemotion-gmbh/r/pull/12', { cutoffs: past }], ['cd /x && gh pr ready 12 --undo; gh pr ready 12', OURS_PAST]]) {
+    const r = run(c, over);
+    assert.deepEqual(codes(r), ['D1'], c);
+    assert.equal(r.deny, true, c);
+  }
+  for (const c of ['gh pr ready 12 --undo', 'gh pr ready --undo https://github.com/wemotion-gmbh/r/pull/12', 'gh pr view 12']) {
+    assert.deepEqual(run(c, OURS_PAST).findings, [], c);
+  }
+});
+
+test('the draft rule stays quiet outside wemotion and before T1, and only hints where the repository is unknown', () => {
+  for (const c of ['gh pr create --fill', 'gh pr ready 12']) {
+    assert.deepEqual(run(c, { ...FOREIGN, cutoffs: past }).findings, [], c);
+    assert.deepEqual(run(c, OURS).findings, [], c);
+    const unknown = run(c, { cutoffs: past });
+    assert.deepEqual(codes(unknown), ['D1'], c);
+    assert.equal(unknown.deny, false, c);
+  }
+  assert.deepEqual(run('gh pr ready 12 -R someone/r', OURS_PAST).findings, []);
+  assert.deepEqual(run('gh pr ready https://github.com/someone/r/pull/12', OURS_PAST).findings, []);
+});
+
+test('ending a draft through the GitHub API is denied, going back to a draft is not', () => {
+  const mark = run(`gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`, OURS_PAST);
+  assert.deepEqual(codes(mark), ['D1']);
+  assert.equal(mark.deny, true);
+  const fromFile = run('gh api graphql -F query=@ready.graphql', {
+    ...OURS_PAST, platform: 'linux', files: { '/repo/ready.graphql': 'mutation { markPullRequestReadyForReview(input: {pullRequestId: "PR_x"}) { clientMutationId } }' },
+  });
+  assert.equal(fromFile.deny, true);
+  assert.deepEqual(run(`gh api graphql -f query='mutation { convertPullRequestToDraft(input: {pullRequestId: "PR_x"}) { clientMutationId } }'`, OURS_PAST).findings, []);
+  const patch = run('gh api -X PATCH repos/wemotion-gmbh/r/pulls/3 -F draft=false', { cutoffs: past });
+  assert.ok(codes(patch).includes('D1'));
+  assert.equal(patch.deny, true);
+});
+
+test('creating a PR through the GraphQL API is denied like the REST API', () => {
+  const r = run(`gh api graphql -f query='mutation { createPullRequest(input: {repositoryId: "R", baseRefName: "main", headRefName: "feat/x", title: "t", draft: true}) { pullRequest { url } } }'`, OURS_PAST);
+  assert.ok(codes(r).includes('P1'));
+  assert.equal(r.deny, true);
+  assert.equal(run('gh api -X POST repos/wemotion-gmbh/r/pulls -F draft=false -f title=t', { cutoffs: past }).deny, true);
+});
+
+test('Bitbucket REST with "draft": false is denied, "draft": true is a hint', () => {
+  const api = 'https://api.bitbucket.org/2.0/repositories/wemotion-bucket/r/pullrequests';
+  const put = run(`curl -s -X PUT ${api}/12 -H "Content-Type: application/json" -d '{"draft": false}'`, { cutoffs: past });
+  assert.ok(codes(put).includes('D1'));
+  assert.equal(put.deny, true);
+  const fromFile = run(`curl -s -X PUT ${api}/12 --data @pr.json`, { cutoffs: past, platform: 'linux', files: { '/repo/pr.json': '{"title":"t","draft":false}' } });
+  assert.equal(fromFile.deny, true);
+  const toDraft = run(`curl -s -X PUT ${api}/12 -d '{"draft":true}'`, { cutoffs: past });
+  assert.deepEqual(codes(toDraft), ['P1']);
+  assert.equal(toDraft.deny, false);
+});
+
+test('MCP create without draft: true and MCP update with draft: false are denied', () => {
+  const pr = { owner: 'wemotion-gmbh', repo: 'r', title: 't', body: SECTION, head: 'feat/x', base: 'main' };
+  const create = evaluate('mcp__github__create_pull_request', pr, ctx({ cutoffs: past }));
+  assert.deepEqual(codes(create), ['D1']);
+  assert.equal(create.deny, true);
+  assert.equal(evaluate('mcp__github__create_pull_request', { owner: 'wemotion-gmbh', repo: 'r' }, ctx({ cutoffs: past })).deny, true);
+  assert.deepEqual(evaluate('mcp__github__create_pull_request', { ...pr, draft: true }, ctx({ cutoffs: past })).findings, []);
+  const update = evaluate('mcp__github__update_pull_request', { owner: 'wemotion-gmbh', repo: 'r', pullNumber: 3, draft: false }, ctx({ cutoffs: past }));
+  assert.deepEqual(codes(update), ['D1']);
+  assert.equal(update.deny, true);
+  assert.deepEqual(evaluate('mcp__github__update_pull_request', { owner: 'wemotion-gmbh', repo: 'r', pullNumber: 3, draft: true }, ctx({ cutoffs: past })).findings, []);
+  assert.deepEqual(evaluate('mcp__github__create_pull_request', { ...pr, owner: 'someone' }, ctx({ cutoffs: past })).findings, []);
+  assert.deepEqual(evaluate('mcp__github__create_pull_request', pr, ctx()).findings, []);
 });
 
 // the hook script

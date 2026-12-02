@@ -34,6 +34,8 @@ Künftig gelten für alle Repos der GitHub-Organisation `wemotion-gmbh` und des 
 ### 3.1 „Bereit“ (E297)
 Ein PR ist bereit, wenn er kein Entwurf ist. Das gilt gleich auf GitHub und Bitbucket. Wer noch nicht fertig ist, legt den PR als Entwurf an. Das Label ✅ und der Kommentar „bereit“ zählen nicht mehr. Für PRs von vor dem Stichtag T2 gilt die Übergangsregel in 3.7.
 
+**Seit 1.3.0 (02.12., Marc E2961 A):** Neue PRs sind immer Entwürfe. Fertig stellt sie nur der Skill pr-pruefen mit `pr-regeln ready <PR-URL>`, wenn sein letzter Bericht „Kritisch offen: 0“ am aktuellen Head zeigt, keine `Merge-Stopp:`-Zeile im Text steht und die Prüfung keine Fehler hat. Grund: Die volle Testsuite im Cluster läuft erst bei fertig, einmal, am Head, der gemergt werden soll.
+
 ### 3.2 Kopfzeilen (E298)
 Stopp und Abhängigkeiten stehen nur als Kopfzeilen ganz oben im PR-Text.
 
@@ -155,6 +157,7 @@ Eingetragen im Marketplace `claude-plugins` als GitHub-Quelle mit Tag und SHA, w
 - Was er nicht sicher lesen kann (Variablen, Hilfsskripte), lässt er durch und gibt nichts aus. Die Prüfung fängt es später.
 - **Vor T1** schreibt er bei einem Fund nur einen Hinweis (`additionalContext`). **Ab T1** verweigert er neue PRs mit einer deutschen Begründung und der Abhilfe. Er gibt nie „allow“ aus, sonst übersprängen Befehle die Rückfrage.
 - **Seit 1.2.1 (02.11., meine Entscheidung nach der Prüfung von claude-plugins#30):** Verweigert wird nur das Anlegen eines PRs in einem Repo von `wemotion-gmbh` oder `wemotion-bucket`. Neue Branches und Pushes bekommen nur einen Hinweis, sonst ließen sich Sitzungs-Branches wie `claude/…` (Claude Code im Web) und lokale Hilfs-Branches nicht mehr anlegen oder pushen; `pr-anlegen` benennt den Branch vor dem PR um. In fremden Repos schweigt der Hook, weil die Regeln dort nicht gelten.
+- **Seit 1.3.0 (02.12., E2961 A):** Ab T1 verweigert er in den Repos von wemotion auch neue PRs, die kein Entwurf sind (`gh pr create` ohne `--draft`, MCP `create_pull_request` ohne `draft: true`), und jedes Fertigstellen außer über `pr-regeln ready` (`gh pr ready` ohne `--undo`, `markPullRequestReadyForReview`, `draft: false` über API oder MCP). Fund D1, die Meldung nennt `pr-regeln ready <PR-URL>`. Zurück auf Entwurf geht immer.
 - Treffer zählt er in `${CLAUDE_PLUGIN_DATA}`. Bevor er verweigern darf, wird er gegen die Werkzeugaufrufe der letzten Wochen aus den Sitzungsprotokollen abgespielt. Ziel: null falsche Verweigerungen.
 
 **Skill `pr-anlegen`** mit dem Skript `scripts/pr-anlegen.mjs`:
@@ -163,6 +166,7 @@ Eingetragen im Marketplace `claude-plugins` als GitHub-Quelle mit Tag und SHA, w
 - Es schreibt den Kopfblock vor den Text aus `--body-file`, setzt das Art-Label (GitHub), erkennt löschende Migrationen (3.6) und lässt `checkPr` laufen. Ist das Ergebnis rot, legt es nichts an.
 - GitHub: `gh pr create`. Bitbucket: REST `POST` mit `draft`. Die Zugangsdaten nimmt es aus der Umgebung und gibt sie nie aus. Danach gibt es die PR-Adresse aus.
 - `update` schreibt den Kopfblock eines offenen PRs neu. `ready` nimmt einen PR aus dem Entwurf, wenn die Prüfung grün ist.
+- **Seit 1.3.0:** `create` legt nur Entwürfe an, `--ready` ist dort ein Aufruffehler. `ready`, `update --ready` und das Prüfprogramm `pr-regeln ready <PR-URL>` verlangen dasselbe (`lib/ready.mjs`): R1 ein Bericht von pr-pruefen mit der Fußzeile `pr-pruefen · Runde N · Head <sha7> · Kritisch offen: K`, R2 für den aktuellen Head, R3 mit K = 0, R4 keine `Merge-Stopp:`-Zeile, dazu keine Fehler der Prüfung, auch nicht der Migrationsregel.
 - `SKILL.md` springt an bei „PR anlegen/öffnen“, Release- und Rückführungs-PRs. Es sagt der Sitzung, den Text zuerst in eine Datei im Scratchpad zu schreiben.
 
 ### 4.3 pr-pruefen (claude-plugins, neue Version)
@@ -293,7 +297,7 @@ Die Zahlen vom 01.11. sind dann alt. Das Skript erhebt alles neu.
 6. **Bitbucket-Ja als `Merge-Stopp:`-Zeile** statt Label. Grund: Bitbucket hat keine Labels.
 7. **Marcs Frage stellt die Merge-KI, nicht das Cockpit.** Grund: Das Cockpit schreibt nicht nach GitHub (nur lesen), und nur Marcs eigene Sitzung kann Fragen in sein Cockpit stellen. Die Benachrichtigung kommt trotzdem sofort über „Du bist dran“.
 8. **pr-pruefen schreibt und entfernt eine eigene `Merge-Stopp:`-Zeile.** Grund: Kommentare zählen nicht mehr als Stopp. Diese Zeile ist die einzige, die er anfasst.
-9. **`pr-anlegen` verlangt `--ready` oder `--draft`.** Grund: Nach E297 entscheidet der Entwurfsstatus über „bereit“. Das soll nie ein Standardwert entscheiden.
+9. **`pr-anlegen` verlangt `--ready` oder `--draft`.** Grund: Nach E297 entscheidet der Entwurfsstatus über „bereit“. Das soll nie ein Standardwert entscheiden. Seit 1.3.0 überholt: `create` legt immer einen Entwurf an (E2961 A), fertig setzt pr-pruefen.
 10. **Kein Status an PRs, auch nicht auf Bitbucket.** Grund: E387 C wählt die einfachste Variante für GitHub. Ein Bitbucket-Status, den nur `pr-anlegen` und die Merge-KI setzen, wäre zwischendurch veraltet, und eine Pipeline je Repo wären 328 Änderungen. Den aktuellen Stand zeigt das Cockpit, und die Merge-KI prüft vor dem Merge selbst.
 11. **Das Cockpit beobachtet keine neuen Repos.** Hinweise für PRs in anderen Repos kommen über die Bitten des Umstellungslaufs. Grund: Die Ausweitung auf 37 + 328 Repos ist ein eigenes, großes Thema.
 12. **Art-Labels für `test` (🔧) und `release` (keins).** Diese beiden standen nicht in der Bitte an Alex.

@@ -1,6 +1,6 @@
 ---
 name: pr-anlegen
-description: Verwenden, sobald ein Pull Request angelegt, geöffnet oder geändert werden soll („leg einen PR an“, „PR öffnen“, „mach einen PR“, „PR-Text anpassen“), auch für Release-PRs (release/* → main, beta → live), die Rückführung live → beta und wenn ein Entwurf als fertig gemeldet wird. Legt PRs auf GitHub und Bitbucket nach den PR-Regeln an – Kopfzeilen oben, Art-Label, Entwurf oder fertig, löschende Migrationen – und legt nichts an, wenn die Prüfung rot ist.
+description: Verwenden, sobald ein Pull Request angelegt, geöffnet oder geändert werden soll („leg einen PR an“, „PR öffnen“, „mach einen PR“, „PR-Text anpassen“), auch für Release-PRs (release/* → main, beta → live), die Rückführung live → beta und wenn ein Entwurf als fertig gemeldet wird. Legt PRs auf GitHub und Bitbucket nach den PR-Regeln an – Kopfzeilen oben, Art-Label, immer als Entwurf, löschende Migrationen – und legt nichts an, wenn die Prüfung rot ist. Fertig setzt nur pr-pruefen bei „Kritisch offen: 0“.
 ---
 
 # PR anlegen nach den PR-Regeln
@@ -30,8 +30,10 @@ nicht. PRs nie mit `gh pr create`, `gh api` oder einem eigenen REST-Aufruf anleg
 
    Kopfzeilen gehören nicht in die Datei, sondern als Optionen in den Aufruf (Punkt 4). Stehen sie doch oben in der
    Datei, übernimmt das Skript sie.
-3. **Fertig oder Entwurf.** `--ready`, wenn die Arbeit fertig ist; sonst `--draft`. Einen Standard gibt es nicht.
-   „Bereit“ heißt nur: kein Entwurf. Kein Label ✅, kein Kommentar „bereit“.
+3. **Immer Entwurf, fertig setzt pr-pruefen.** `create` legt jeden PR als Entwurf an; `--ready` gibt es dort nicht.
+   Fertig wird der PR erst, wenn der Skill pr-pruefen ihn mit „Kritisch offen: 0“ am aktuellen Head geprüft hat:
+   Dann ruft pr-pruefen `pr-regeln ready <PR-URL>` auf. Erst danach läuft die volle Testsuite im Cluster, einmal, am
+   Head, der gemergt werden soll. „Bereit“ heißt nur: kein Entwurf. Kein Label ✅, kein Kommentar „bereit“.
 4. **Kopfzeilen als Optionen:**
    - `--stop "<Grund>"`: nicht mergen, bis die Zeile entfernt ist. Jeder Stopp gehört hierher, nie nur in den Text.
      Nie „keiner“ oder „-“ schreiben: Fehlt die Zeile, gilt nichts.
@@ -42,7 +44,7 @@ nicht. PRs nie mit `gh pr create`, `gh api` oder einem eigenen REST-Aufruf anleg
 5. **Aufrufen:**
 
    ```
-   node "<Basisordner>/../../scripts/create-pr.mjs" create --repo-dir <repo> --base <ziel> --title "<Titel>" --body-file <datei> --ready
+   node "<Basisordner>/../../scripts/create-pr.mjs" create --repo-dir <repo> --base <ziel> --title "<Titel>" --body-file <datei>
    ```
 
    Das Skript pusht den Branch (nie `main`, `master`, `beta`, `live`; auf diese Namen benennt `--rename-to` auch nicht
@@ -76,5 +78,17 @@ nicht. PRs nie mit `gh pr create`, `gh api` oder einem eigenen REST-Aufruf anleg
   mit genau dem Text nach dem Doppelpunkt, eine leere Zeile mit `--remove-stop=` (so geht es auch in PowerShell 5.1,
   die `""` weglässt). Was entfernt würde, zeigt `--dry-run`.
 - `Braucht:`- und `Paired-with:`-Zeilen übernimmt `update` nicht von selbst: Gib sie wieder als Option an, oder lass
-  sie oben in der Textdatei stehen. Mit `--ready` oder `--draft` ändert sich auch der Entwurfsstatus.
-- `ready --repo-dir <repo> --number <nr>` nimmt einen PR aus dem Entwurf, wenn die Prüfung keine Fehler hat.
+  sie oben in der Textdatei stehen. `--draft` setzt den PR zurück auf Entwurf. `--ready` nimmt ihn nur aus dem
+  Entwurf, wenn die Bedingungen unten erfüllt sind; sonst ändert `update` nichts (Exit 1). Ohne `--ready` ändert
+  `update` nur den Text.
+- `ready --repo-dir <repo> --number <nr>` (oder `pr-regeln ready <PR-URL>`) nimmt einen PR aus dem Entwurf, nur wenn
+  alles stimmt:
+  - Der letzte Kommentar mit der Fußzeile `pr-pruefen · Runde N · Head <sha7> · Kritisch offen: K` gilt für den
+    aktuellen Head und hat K = 0.
+  - Im PR-Text steht keine `Merge-Stopp:`-Zeile.
+  - Die Regelprüfung hat keine Fehler (auch nicht die Migrationsregel).
+
+  Sonst bleibt der PR Entwurf, und das Skript nennt jeden Grund (R1 kein Bericht, R2 anderer Head, R3 Kritisch-Funde
+  offen, R4 Stopp-Zeile) mit Abhilfe (Exit 1). Das ruft normalerweise pr-pruefen auf, nicht du.
+- `gh pr ready`, `gh pr create` ohne `--draft` und dasselbe über `gh api` oder MCP verweigert der Hook in den Repos von
+  wemotion (D1). Zurück auf Entwurf (`gh pr ready --undo`) geht immer.

@@ -43,7 +43,7 @@ function repo(branch) {
 }
 
 const createPr = (dir, ...extra) => spawnSync(process.execPath, [SCRIPT, 'create', '--repo-dir', dir, '--base', 'live', '--title', 't',
-  '--body-file', join(dir, 'body.md'), '--ready', '--dry-run', ...extra], { encoding: 'utf8', env: ENV });
+  '--body-file', join(dir, 'body.md'), '--dry-run', ...extra], { encoding: 'utf8', env: ENV });
 
 test('--rename-to never takes a fixed branch name', () => {
   const dir = repo('claude/x');
@@ -81,7 +81,7 @@ test('a short ref name never pushes a fixed branch', () => {
   git(dir, 'branch', '-f', 'live', 'beta');
   for (const head of ['heads/beta', 'heads/live']) {
     const r = spawnSync(process.execPath, [SCRIPT, 'create', '--repo-dir', dir, '--base', 'main', '--head', head, '--title', 't',
-      '--body-file', join(dir, 'body.md'), '--ready'], { encoding: 'utf8', env: ENV });
+      '--body-file', join(dir, 'body.md'), '--draft'], { encoding: 'utf8', env: ENV });
     assert.notEqual(r.status, 0, head);
   }
   assert.equal(execFileSync('git', ['-C', remote, 'rev-parse', 'beta', 'live'], { encoding: 'utf8', env: ENV }), before);
@@ -110,4 +110,22 @@ test('a fixed head is read as origin/<head>, the branch the PR shows', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Migrationen: löschen Daten/);
   assert.match(r.stdout, /🔑 Marcs Ja fehlt/);
+});
+
+test('create makes only drafts: --ready is refused and names pr-regeln ready', () => {
+  const r = createPr(repo('feat/x'), '--ready');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Entwurf/);
+  assert.match(r.stderr, /pr-regeln ready/);
+});
+
+test('create without --draft makes a draft as well', () => {
+  const dir = repo('feat/x');
+  commit(dir, 'README.md', 'x');
+  git(dir, 'update-ref', 'refs/remotes/origin/live', 'HEAD');
+  for (const extra of [[], ['--draft']]) {
+    const r = createPr(dir, ...extra);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\(Entwurf\)/);
+  }
 });
