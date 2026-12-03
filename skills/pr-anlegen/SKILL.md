@@ -30,6 +30,13 @@ nicht. PRs nie mit `gh pr create`, `gh api` oder einem eigenen REST-Aufruf anleg
 
    Kopfzeilen gehören nicht in die Datei, sondern als Optionen in den Aufruf (Punkt 4). Stehen sie doch oben in der
    Datei, übernimmt das Skript sie.
+
+   **Design im Hub:** Ändert ein PR in canou-hub, was man im Hub sieht, kommt der Abschnitt `## Design` dazu. Darin
+   steht je Seite des Hub-Designsystems, auf die sich die Änderung stützt, eine Zeile
+   `Seite: https://cockpit.k8s.backbone.canou.io/seiten/<kurzname>`. Neuem Design muss Marc auf seiner Seite im Cockpit
+   zugestimmt haben, mit dem Knopf „Zustimmen“ (`get_page` zeigt dann `zugestimmt: true`). Fehlt die Seite oder die
+   Zustimmung, meldet pr-pruefen einen Kritisch-Fund (Marc, E2974, 03.12.2026). Das Skript prüft das nicht; den Entwurf
+   und die Bitte um Zustimmung führt der Skill `seiten` (Plugin team-cockpit).
 3. **Immer Entwurf, fertig setzt pr-pruefen.** `create` legt jeden PR als Entwurf an; `--ready` gibt es dort nicht.
    Fertig wird der PR erst, wenn der Skill pr-pruefen ihn mit „Kritisch offen: 0“ am aktuellen Head geprüft hat:
    Dann ruft pr-pruefen `pr-regeln ready <PR-URL>` auf. Erst danach läuft die volle Testsuite im Cluster, einmal, am
