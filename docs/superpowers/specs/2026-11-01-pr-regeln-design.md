@@ -78,7 +78,7 @@ Beide Listen stammen aus `team-cockpit/src/rules/conventions.ts` und sind um die
 Die Bestandsaufnahme zeigt, dass jede längere Liste falsch anschlägt (15 PRs mit nur falschen Treffern) und echte Stopps trotzdem übersieht (fusion #178: „hält … zurück“). Deshalb bleibt die Liste kurz und eindeutig. Was sie nicht fängt, fängt der pr-pruefen-Prüfer: Er liest den Text mit Verstand und meldet einen Stopp ohne Zeile als Kritisch-Fund (4.3).
 
 ### 3.4 Branch-Namen (E300, E328)
-Für neue PRs gilt `<art>/<thema>`. Zulässige Arten: `feat`, `fix`, `hotfix`, `chore`, `refactor`, `docs`, `test`, `part`, `release`, `revert` (zehnte Art, E328). `<thema>` besteht aus `a-z`, `0-9`, `-`, `.` und `/`, beginnt mit einem Buchstaben oder einer Ziffer, und alles ist klein geschrieben. Gleiches Thema in API und Hub heißt gleich.
+Für neue PRs gilt `<art>/<thema>`. Zulässige Arten: `feat`, `fix`, `hotfix`, `chore`, `refactor`, `docs`, `test`, `part`, `release`, `revert` (zehnte Art, E328), seit 1.5.0 auch `zug` (Merge-Zug in fusion-api-v3, Marc E3269 A am 04.12.2026). `<thema>` besteht aus `a-z`, `0-9`, `-`, `.` und `/`, beginnt mit einem Buchstaben oder einer Ziffer, und alles ist klein geschrieben. Gleiches Thema in API und Hub heißt gleich.
 
 **Immer erlaubt (E328):**
 - Freigabe-PRs, deren Kopf ein fester Branch ist: `main`, `master`, `beta`, `live`. Dazu gehört die Rückführung live → beta als PR direkt von `live` (E300).
@@ -100,7 +100,7 @@ Vorschlag, so an Alex gegangen (Bitte 75ecd8cf), ergänzt um `revert` aus E328:
 | `part` | 🧩 Teilschritt |
 | `revert` | ⏪ Rücksetzen |
 | `chore`, `refactor`, `docs`, `test` | 🔧 Wartung |
-| `feat`, `fix`, `release`, Freigabe-PRs | kein Art-Label |
+| `feat`, `fix`, `release`, `zug`, Freigabe-PRs | kein Art-Label |
 
 `test` und `release` standen nicht in der Bitte; die Zuordnung oben ist meine. Fehler, wenn ein Art-Label fehlt, ein falsches dran ist oder mehr als eines.
 
