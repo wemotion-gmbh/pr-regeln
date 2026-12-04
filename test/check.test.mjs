@@ -102,3 +102,37 @@ test('bitbucket escapes are removed before checking', () => {
   const body = `Merge\\-Stopp: wait\n\n${GOOD_BODY}`;
   assert.deepEqual(checkPr({ ...base, forge: 'bitbucket', repo: 'canou-hub', body }, { cutoffs: past }).errors, []);
 });
+
+// The pull request pipelines/zug.sh in fusion-api-v3 writes for a merge train: no head lines, the train's data in an
+// HTML comment, the contained pull requests' follow-ups quoted in list items.
+const ZUG_BODY = [
+  '<!-- zug: base=0123456789abcdef0123456789abcdef01234567 prs=1301@1111111111111111111111111111111111111111,1305@2222222222222222222222222222222222222222 -->',
+  '## Abhängigkeiten und Reihenfolge',
+  '- Zug vom beta-Stand `0123456`, gebaut am 05.12.2026 um 10:30.',
+  '- Gemergt wird nur mit `gh pr merge <nr> --merge --match-head-commit <zug-head>`.',
+  '- Hub-Folgen nach dem Merge:',
+  '  - #1301: Paired-with canou-hub https://bitbucket.org/wemotion-bucket/canou-hub/branch/feat/x',
+  '  - #1305: Nach dem Merge: Cache leeren',
+  '',
+  '## Worum es geht',
+  '| PR | Titel | Head |',
+  '|---|---|---|',
+  '| #1301 | feat: neue Liste | `1111111` |',
+  '| #1305 | fix: Datum | `2222222` |',
+  '',
+  '## Draußen geblieben',
+  '- #1310: Konflikt mit #1301',
+  '',
+  '## Bitte testen',
+  '- #1301: siehe dort',
+].join('\n');
+
+test('a merge train (zug/) passes without a type label and without head lines', () => {
+  const r = checkPr({ ...base, head: 'zug/2026-12-05-1030', title: 'Zug 05.12. 10:30: #1301, #1305', body: ZUG_BODY }, { cutoffs: past });
+  assert.deepEqual(r, { errors: [], warnings: [], isNew: true, migration: { deleting: false, files: [] } });
+});
+
+test('a merge train with a type label is K8', () => {
+  const r = checkPr({ ...base, head: 'zug/2026-12-05-1030', body: ZUG_BODY, labels: ['🔧 Wartung'] }, { cutoffs: past });
+  assert.deepEqual(codes(r.errors), ['K8']);
+});

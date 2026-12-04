@@ -12,7 +12,8 @@ nicht. PRs nie mit `gh pr create`, `gh api` oder einem eigenen REST-Aufruf anleg
 ## Ablauf
 
 1. **Branch.** Er heißt `<art>/<thema>`. Arten: `feat`, `fix`, `hotfix`, `chore`, `refactor`, `docs`, `test`, `part`,
-   `release`, `revert`. Das Thema ist klein geschrieben, mit `a-z`, `0-9`, `-`, `.` und `/`. Gleiches Thema in API und
+   `release`, `revert`, `zug`. `zug/<datum-uhrzeit>` baut nur `pipelines/zug.sh` in fusion-api-v3 (Merge-Zug, kein
+   Art-Label). Das Thema ist klein geschrieben, mit `a-z`, `0-9`, `-`, `.` und `/`. Gleiches Thema in API und
    Hub heißt gleich. Ein `claude/…`-Branch braucht `--rename-to <art>/<thema>`; das Skript benennt ihn um und pusht ihn
    unter dem neuen Namen.
 2. **Text in eine Datei.** Schreib den PR-Text mit dem Write-Werkzeug in eine Datei im Scratchpad, nie in den Befehl:

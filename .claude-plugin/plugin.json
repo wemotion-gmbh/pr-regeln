@@ -1,6 +1,6 @@
 {
   "name": "pr-regeln",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "PR-Regeln für alle Repos von wemotion: ein Hook weist beim Anlegen von Branches und PRs auf Regelverstöße hin (ab dem Stichtag T1 verweigert er regelwidrige PRs in den Repos von wemotion), der Skill pr-anlegen legt PRs auf GitHub und Bitbucket mit Kopfzeilen, Art-Label und Migrationsprüfung an und legt nichts an, wenn die Prüfung rot ist; neue PRs nur als Entwurf, fertig nur über pr-regeln ready mit einem Bericht von pr-pruefen „Kritisch offen: 0“ am Head",
   "author": {
     "name": "wemotion GmbH"
